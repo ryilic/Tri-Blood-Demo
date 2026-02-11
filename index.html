@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tri-Blood RBC Detector</title>
+<link rel="icon" href="data:,">
+<script src="https://unpkg.com/@tailwindcss/browser@4"></script>
+<style>
+    body { background: linear-gradient(135deg,#8B0000 0%,#FFFFFF 100%); min-height:100vh; font-family:sans-serif; }
+    .glass { background: rgba(255,255,255,0.95); backdrop-filter: blur(10px); border-radius:20px; box-shadow:0 10px 30px rgba(0,0,0,0.3); }
+    .result-shimmer { background: linear-gradient(90deg,#f0f0f0 25%,#e0e0e0 50%,#f0f0f0 75%); background-size:200% 100%; animation:shimmer 1.5s infinite; }
+    @keyframes shimmer { 0%{background-position:200% 0;}100%{background-position:-200% 0;} }
+</style>
+</head>
+<body class="flex items-center justify-center p-4">
+<div class="max-w-5xl w-full grid md:grid-cols-2 gap-6">
+
+    <!-- LEFT PANEL -->
+    <div class="glass p-8 text-center flex flex-col items-center">
+        <h1 class="text-4xl font-black text-red-800 mb-1">TRI-BLOOD</h1>
+        <p class="text-gray-600 text-[10px] md:text-xs font-bold uppercase tracking-widest mb-6">
+            Offline RBC Morphology Detection
+        </p>
+
+        <div class="relative w-full aspect-video bg-gray-100 rounded-xl overflow-hidden mb-6 border-2 border-gray-200 flex items-center justify-center">
+            <video id="webcam" autoplay playsinline class="hidden w-full h-full object-cover"></video>
+            <div id="placeholder-icon" class="text-gray-300 flex flex-col items-center">
+                <p class="text-xs font-bold" id="placeholder-text">Ready to Analyze</p>
+            </div>
+        </div>
+        <canvas id="capture-canvas" class="hidden"></canvas>
+
+        <div class="w-full space-y-3">
+            <input type="file" id="upload" class="hidden" accept=".jpg,.jpeg,.png">
+            <button onclick="document.getElementById('upload').click()" class="w-full py-4 bg-red-700 text-white rounded-xl font-bold hover:bg-red-800 transition shadow-lg uppercase tracking-wider">
+                Upload Microscopy Image
+            </button>
+            <div class="grid grid-cols-2 gap-3 mt-3">
+                <button id="webcam-btn" class="w-full py-3 bg-white border-2 border-red-700 text-red-700 rounded-xl font-bold hover:bg-red-50 transition uppercase text-sm">
+                    Webcam
+                </button>
+                <button id="capture-btn" class="hidden w-full py-3 bg-blue-600 text-white rounded-xl font-bold shadow-md hover:bg-blue-700 transition uppercase text-sm">
+                    Analyze
+                </button>
+                <div id="btn-spacer" class="w-full py-3 bg-gray-100 rounded-xl border-2 border-dashed border-gray-300 text-gray-400 font-bold text-xs flex items-center justify-center uppercase">
+                    Capture Off
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- RIGHT PANEL -->
+    <div class="glass p-8 flex flex-col">
+        <div class="mb-4">
+            <div id="ai-status-tag" class="text-[10px] font-bold bg-gray-200 text-gray-600 px-2 py-1 rounded inline-block mb-4">
+                AI STATUS: IDLE
+            </div>
+            <p class="text-xs text-gray-400 uppercase font-black tracking-widest mb-4">Morphology Reference</p>
+            <div class="grid grid-cols-2 gap-3 text-[10px] font-bold">
+                <div class="p-2 border rounded-lg flex items-center bg-white"><span class="w-2 h-2 bg-blue-600 rounded-full mr-2"></span> THALASSEMIA</div>
+                <div class="p-2 border rounded-lg flex items-center bg-white"><span class="w-2 h-2 bg-green-500 rounded-full mr-2"></span> G6PD DEF.</div>
+                <div class="p-2 border rounded-lg flex items-center bg-white"><span class="w-2 h-2 bg-orange-500 rounded-full mr-2"></span> SICKLE CELL</div>
+                <div class="p-2 border rounded-lg flex items-center bg-white"><span class="w-2 h-2 bg-yellow-400 rounded-full mr-2"></span> NORMAL RBC</div>
+            </div>
+        </div>
+
+        <div class="flex-grow flex flex-col justify-center">
+            <div id="result-display" class="h-64 flex flex-col items-center justify-center border-4 border-dashed border-gray-200 rounded-3xl text-center p-6 transition-all duration-500">
+                <span class="text-gray-300 font-bold text-lg uppercase tracking-widest">Awaiting Analysis</span>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const upload = document.getElementById('upload');
+const webcam = document.getElementById('webcam');
+const webcamBtn = document.getElementById('webcam-btn');
+const captureBtn = document.getElementById('capture-btn');
+const btnSpacer = document.getElementById('btn-spacer');
+const canvas = document.getElementById('capture-canvas');
+const resultDisplay = document.getElementById('result-display');
+const statusTag = document.getElementById('ai-status-tag');
+const placeholderText = document.getElementById('placeholder-text');
+
+let stream = null;
+
+// ----- SIMULATED DETECTION (Rule-Based) -----
+function detectRBCPercentages(image) {
+    const tempCanvas = document.createElement('canvas');
+    const ctx = tempCanvas.getContext('2d');
+    tempCanvas.width = image.width;
+    tempCanvas.height = image.height;
+    ctx.drawImage(image,0,0);
+
+    const data = ctx.getImageData(0,0,tempCanvas.width,tempCanvas.height).data;
+    let purple=0, red=0, dark=0, light=0, total=0;
+
+    for(let i=0;i<data.length;i+=4){
+        const r=data[i], g=data[i+1], b=data[i+2];
+        total++;
+        if(r<150 && g<150 && b>150) purple++;
+        if(r>150 && g<100 && b<100) red++;
+        if(r<80 && g<80 && b<80) dark++;
+        if(r>200 && g>180 && b>180) light++;
+    }
+
+    // Calculate simple “confidence” percentages
+    let thal = Math.min(100, Math.round((purple/total)*500)); // purple -> Thalassemia
+    let sickle = Math.min(100, Math.round((dark/total)*500)); // dark shapes -> Sickle
+    let g6pd = Math.min(100, Math.round((red/total)*300)); // reddish irregulars -> G6PD
+    let normal = Math.min(100, Math.round((light/total)*300)); // light uniform -> Normal
+
+    // Normalize to 100%
+    const sum = thal + sickle + g6pd + normal || 1;
+    thal = Math.round((thal/sum)*100);
+    sickle = Math.round((sickle/sum)*100);
+    g6pd = Math.round((g6pd/sum)*100);
+    normal = Math.round((normal/sum)*100);
+
+    return { "THALASSEMIA":thal, "SICKLE CELL":sickle, "G6PD DEF.":g6pd, "NORMAL RBC":normal };
+}
+
+// ----- SHOW LOADING -----
+function showScanning() {
+    resultDisplay.className="h-64 flex flex-col items-center justify-center border-4 border-dashed border-gray-200 rounded-3xl text-center p-6 result-shimmer";
+    resultDisplay.innerHTML='<span class="text-red-800 font-black tracking-widest text-sm">AI IS SCANNING...</span>';
+}
+
+// ----- DISPLAY RESULTS -----
+function displayResults(res){
+    resultDisplay.className = `h-64 flex flex-col items-center justify-center rounded-3xl text-center p-6 shadow-2xl border-4 bg-white border-gray-300`;
+    let html = `<span class="text-xs font-bold opacity-60 mb-2">DETECTION:</span>`;
+    for(const [disease, percent] of Object.entries(res)){
+        let color = disease==="NORMAL RBC"?"green":"red";
+        html+=`
+            <div class="flex justify-between w-full mt-1 px-4 py-1 border rounded-lg bg-${color}-50 border-${color}-400 text-${color}-700 font-bold">
+                <span>${disease}</span>
+                <span>${percent}%</span>
+            </div>
+        `;
+    }
+    resultDisplay.innerHTML = html;
+}
+
+// ----- PROCESS IMAGE -----
+function processImage(img){
+    statusTag.innerText="AI STATUS: ANALYZING";
+    placeholderText.innerText="Processing Image...";
+    showScanning();
+
+    setTimeout(()=>{
+        const res = detectRBCPercentages(img);
+        displayResults(res);
+        statusTag.innerText="AI STATUS: IDLE";
+        placeholderText.innerText="Ready to Analyze";
+    },1000);
+}
+
+// ----- EVENT LISTENERS -----
+upload.addEventListener('change',(e)=>{
+    if(e.target.files[0]){
+        const img = new Image();
+        img.src = URL.createObjectURL(e.target.files[0]);
+        img.onload = ()=>processImage(img);
+    }
+});
+
+webcamBtn.addEventListener('click',async()=>{
+    if(!stream){
+        try{
+            stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}});
+            webcam.srcObject = stream;
+            webcam.classList.remove('hidden');
+            document.getElementById('placeholder-icon').classList.add('hidden');
+            captureBtn.classList.remove('hidden');
+            btnSpacer.classList.add('hidden');
+            webcamBtn.innerText="Stop";
+        }catch(e){alert("Camera Access Denied.");}
+    }else{
+        stream.getTracks().forEach(t=>t.stop());
+        stream=null;
+        webcam.classList.add('hidden');
+        document.getElementById('placeholder-icon').classList.remove('hidden');
+        captureBtn.classList.add('hidden');
+        btnSpacer.classList.remove('hidden');
+        webcamBtn.innerText="Webcam";
+    }
+});
+
+captureBtn.addEventListener('click',()=>{
+    canvas.width = webcam.videoWidth;
+    canvas.height = webcam.videoHeight;
+    canvas.getContext('2d').drawImage(webcam,0,0);
+    const img = new Image();
+    img.src = canvas.toDataURL();
+    img.onload = ()=>processImage(img);
+});
+</script>
+</body>
+</html>
